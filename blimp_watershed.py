@@ -206,8 +206,12 @@ def main():
 
     # --- Resolve lane pairs and output directory ---
     if args.ilp is not None:
-        from _cli_helpers import resolve_lane_pairs
-        pairs, out = resolve_lane_pairs(args, ilp_path=args.ilp)
+        from _cli_helpers import LaneInputError, resolve_lane_pairs
+        try:
+            pairs, out = resolve_lane_pairs(args, ilp_path=args.ilp)
+        except LaneInputError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            sys.exit(2)
     else:
         # No .ilp — --raw, --probabilities already validated
         if args.output_dir is None:

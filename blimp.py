@@ -48,8 +48,8 @@ import argparse
 import json
 import pickle
 import sys
-import warnings
-from pathlib import Path
+from os import fspath
+from types import SimpleNamespace
 
 
 def _run_one_lane(
@@ -223,9 +223,78 @@ def main():
     )
 
     args = parser.parse_args()
+    from _cli_helpers import LaneInputError
 
-    # Lazy imports: only load heavy modules after argument parsing succeeds
+    try:
+        run_multicut_ilp(**vars(args))
+    except LaneInputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    return 0
+
+
+def run_multicut_ilp(
+    ilp,
+    *,
+    raw=None,
+    probabilities=None,
+    input_axes=None,
+    probability_channel_index=None,
+    output_dir=None,
+    ws_method=None,
+    ws_threshold=None,
+    ws_sigma=None,
+    ws_min_size=None,
+    ws_alpha=None,
+    ws_invert=False,
+    ws_zarr=None,
+    keep_watershed=True,
+    max_block_shape=(256, 256, 256),
+    halo=(32, 32, 32),
+    threads=8,
+    mc_beta=0.5,
+    mc_threshold=0.5,
+    classifier_source="ilp",
+    n_estimators=100,
+    solver="kernighan-lin",
+):
+    """Run the blockwise multicut pipeline with the same options as the CLI.
+
+    By default, use the trained classifier and input lanes saved in the .ilp.
+    Pass both raw and probabilities to process a single pair of volumes.
+    Outputs go to output_dir, which defaults to blimp-output next to the .ilp.
+    """
     from _cli_helpers import resolve_lane_pairs, resolve_watershed_params, resolve_mc_params
+
+    if classifier_source not in ("ilp", "sklearn"):
+        raise ValueError(f"Unknown classifier source: {classifier_source!r}")
+
+    ilp_path = fspath(ilp)
+    args = SimpleNamespace(
+        raw=fspath(raw) if raw is not None else None,
+        probabilities=fspath(probabilities) if probabilities is not None else None,
+        input_axes=input_axes,
+        probability_channel_index=probability_channel_index,
+        output_dir=output_dir,
+        ws_method=ws_method,
+        ws_threshold=ws_threshold,
+        ws_sigma=ws_sigma,
+        ws_min_size=ws_min_size,
+        ws_alpha=ws_alpha,
+        ws_invert=ws_invert,
+        ws_zarr=fspath(ws_zarr) if ws_zarr is not None else None,
+        keep_watershed=keep_watershed,
+        max_block_shape=max_block_shape,
+        halo=halo,
+        threads=threads,
+        mc_beta=mc_beta,
+        mc_threshold=mc_threshold,
+        classifier_source=classifier_source,
+        n_estimators=n_estimators,
+        solver=solver,
+    )
+    pairs, out = resolve_lane_pairs(args, ilp_path=ilp_path)
+
     from fit_classifier import extract_vigra_rf_from_ilp, fit_rf_from_ilp
     from ilp_reader import read_feature_names
     from multicut_from_ilp import _find_boundary_channel, _find_raw_channel, _build_channel_spec, _run_lazy
@@ -233,7 +302,6 @@ def main():
     # -----------------------------------------------------------------------
     # Resolve lane pairs and output directory
     # -----------------------------------------------------------------------
-    pairs, out = resolve_lane_pairs(args, ilp_path=args.ilp)
     out.mkdir(parents=True, exist_ok=True)
 
     n_lanes = len(pairs)
@@ -246,19 +314,19 @@ def main():
     # -----------------------------------------------------------------------
     # Resolve watershed parameters (CLI flags override .ilp values)
     # -----------------------------------------------------------------------
-    ws = resolve_watershed_params(args, ilp_path=args.ilp)
+    ws = resolve_watershed_params(args, ilp_path=ilp_path)
 
     # -----------------------------------------------------------------------
     # Step 1: Load or fit the edge classifier (once for all lanes)
     # -----------------------------------------------------------------------
     print("\n=== Step 1: Loading classifier ===")
-    if args.classifier_source == "ilp":
-        rf = extract_vigra_rf_from_ilp(args.ilp)
+    if classifier_source == "ilp":
+        rf = extract_vigra_rf_from_ilp(ilp_path)
     else:
         rf = fit_rf_from_ilp(
-            args.ilp,
-            n_estimators=args.n_estimators,
-            n_jobs=args.threads,
+            ilp_path,
+            n_estimators=n_estimators,
+            n_jobs=threads,
         )
         rf_pkl = str(out / "rf.pkl")
         with open(rf_pkl, "wb") as fh:
@@ -268,14 +336,14 @@ def main():
     # -----------------------------------------------------------------------
     # Resolve multicut parameters (CLI flags override .ilp values)
     # -----------------------------------------------------------------------
-    mc = resolve_mc_params(args, ilp_path=args.ilp)
+    mc = resolve_mc_params(args, ilp_path=ilp_path)
 
     # -----------------------------------------------------------------------
     # Step 2+3: For each lane pair, map channels and run multicut
     # -----------------------------------------------------------------------
     for i, pair in enumerate(pairs):
         _run_one_lane(
-            ilp_path=args.ilp,
+            ilp_path=ilp_path,
             raw_path=pair["raw"],
             prob_path=pair["probabilities"],
             out=out,
@@ -293,7 +361,6 @@ def main():
         )
 
     print("\n=== Done ===")
-    return 0
 
 
 if __name__ == "__main__":

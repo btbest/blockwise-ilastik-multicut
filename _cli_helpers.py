@@ -143,6 +143,10 @@ def resolve_mc_params(args, *, ilp_path=None):
     }
 
 
+class LaneInputError(ValueError):
+    """The input volumes could not be determined from the supplied paths and project."""
+
+
 def resolve_lane_pairs(args, *, ilp_path):
     """Resolve the list of (raw, probabilities) pairs to process.
 
@@ -169,9 +173,6 @@ def resolve_lane_pairs(args, *, ilp_path):
     output_dir : pathlib.Path
         Resolved output directory.
     """
-    import sys
-    from pathlib import Path
-
     # --- Output directory ---
     if args.output_dir is not None:
         output_dir = Path(args.output_dir)
@@ -183,11 +184,7 @@ def resolve_lane_pairs(args, *, ilp_path):
     has_prob = args.probabilities is not None
 
     if has_raw != has_prob:
-        print(
-            "error: --raw and --probabilities must both be given or both omitted.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
+        raise LaneInputError("--raw and --probabilities must both be given or both omitted.")
 
     if has_raw:
         return [{"raw": args.raw, "probabilities": args.probabilities}], output_dir
@@ -197,12 +194,10 @@ def resolve_lane_pairs(args, *, ilp_path):
 
     pairs = read_input_data_paths(ilp_path)
     if not pairs:
-        print(
-            "error: no Raw Data + Probabilities lane pairs found in the .ilp "
-            "Input Data group.  Provide --raw and --probabilities explicitly.",
-            file=sys.stderr,
+        raise LaneInputError(
+            "no Raw Data + Probabilities lane pairs found in the .ilp "
+            "Input Data group.  Provide --raw and --probabilities explicitly."
         )
-        sys.exit(2)
 
     return pairs, output_dir
 
